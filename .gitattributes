@@ -1,0 +1,4 @@
+model/*.pkl linguist-detectable=true linguist-language=Pkl
+public/* linguist-vendored
+service/* linguist-vendored
+tests/* linguist-vendored

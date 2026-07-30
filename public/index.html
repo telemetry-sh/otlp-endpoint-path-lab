@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      name="description"
+      content="An interactive Pkl lab showing how OTLP signal-specific endpoint precedence can send traces to the wrong HTTP path."
+    >
+    <title>OTLP Endpoint Path Lab · telemetry.sh</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="top-stripe" aria-hidden="true"></div>
+    <div class="shell">
+      <header class="site-header">
+        <a class="brand" href="https://telemetry.sh">telemetry<span>.sh</span></a>
+        <span class="lab-number">LAB / 120</span>
+        <a
+          class="source-link"
+          href="https://github.com/telemetry-sh/otlp-endpoint-path-lab"
+        >
+          view source ↗
+        </a>
+      </header>
+
+      <main>
+        <section class="hero" aria-labelledby="page-title">
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <p class="eyebrow">OTLP/HTTP · configuration precedence</p>
+              <h1 id="page-title">same collector.<br><span>wrong door.</span></h1>
+              <p class="hero-deck">
+                A signal-specific endpoint looks more precise. Under OTLP/HTTP it also
+                changes the path rule: the URL wins as-is, and traces knock on a route
+                that does not exist.
+              </p>
+            </div>
+
+            <div class="hero-status">
+              <div class="status-header">
+                <span>export signal health</span>
+                <strong id="signal-score">2 / 3</strong>
+              </div>
+              <div class="traffic-light">
+                <div id="trace-light-row" class="light-row light-fail">
+                  <span class="light"></span>
+                  <strong>traces</strong>
+                  <code id="hero-trace-status">HTTP 404</code>
+                </div>
+                <div class="light-row">
+                  <span class="light"></span>
+                  <strong>metrics</strong>
+                  <code>HTTP 200</code>
+                </div>
+                <div class="light-row">
+                  <span class="light"></span>
+                  <strong>logs</strong>
+                  <code>HTTP 200</code>
+                </div>
+              </div>
+              <div class="status-footer">
+                <span>trace coverage</span>
+                <strong id="trace-coverage">60.00%</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero-marquee" aria-label="Default incident summary">
+            <span><strong id="hero-rejected-spans">38,400</strong> spans rejected</span>
+            <span><strong id="hero-affected-requests">4,800</strong> requests without traces</span>
+            <span><strong id="hero-rejected-batches">75</strong> batches sent to the wrong path</span>
+          </div>
+        </section>
+
+        <section class="experiment" aria-labelledby="experiment-title">
+          <div class="section-head">
+            <div class="section-marker">01</div>
+            <div>
+              <p class="eyebrow">configure the deployment</p>
+              <h2 id="experiment-title">One override changes one routing rule.</h2>
+            </div>
+            <p class="section-note">
+              The model resolves the same environment variables an OTLP/HTTP exporter
+              sees. Toggle the override or include the complete trace path to repair it.
+            </p>
+          </div>
+
+          <div class="control-deck">
+            <label class="range-control">
+              <span>
+                <span>requests</span>
+                <output id="requestCount-output" for="requestCount">12,000</output>
+              </span>
+              <input id="requestCount" type="range" min="1000" max="100000" step="1000" value="12000">
+              <small><span>1k</span><span>100k</span></small>
+            </label>
+            <label class="range-control">
+              <span>
+                <span>spans / request</span>
+                <output id="spansPerRequest-output" for="spansPerRequest">8</output>
+              </span>
+              <input id="spansPerRequest" type="range" min="1" max="20" step="1" value="8">
+              <small><span>1</span><span>20</span></small>
+            </label>
+            <label class="range-control">
+              <span>
+                <span>override rollout</span>
+                <output id="rolloutPercent-output" for="rolloutPercent">40%</output>
+              </span>
+              <input id="rolloutPercent" type="range" min="0" max="100" step="5" value="40">
+              <small><span>0%</span><span>100%</span></small>
+            </label>
+            <label class="range-control">
+              <span>
+                <span>batch size</span>
+                <output id="batchSize-output" for="batchSize">512</output>
+              </span>
+              <input id="batchSize" type="range" min="64" max="2048" step="64" value="512">
+              <small><span>64</span><span>2,048</span></small>
+            </label>
+            <div class="switch-stack">
+              <label class="switch-control">
+                <input id="traceOverrideEnabled" type="checkbox" checked>
+                <span class="switch-track"><i></i></span>
+                <span>
+                  <strong>trace override</strong>
+                  <small>signal-specific URL wins</small>
+                </span>
+              </label>
+              <label class="switch-control">
+                <input id="overrideIncludesPath" type="checkbox">
+                <span class="switch-track"><i></i></span>
+                <span>
+                  <strong>include `/v1/traces`</strong>
+                  <small>make override complete</small>
+                </span>
+              </label>
+              <label class="switch-control">
+                <input id="prefixEnabled" type="checkbox" checked>
+                <span class="switch-track"><i></i></span>
+                <span>
+                  <strong>collector prefix `/otel`</strong>
+                  <small>preserve the configured path</small>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div class="env-panel">
+            <div class="terminal-bar">
+              <span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span>deployment.env</span>
+              <span id="precedence-badge" class="precedence-badge">signal-specific wins</span>
+            </div>
+            <div class="env-lines">
+              <div>
+                <span class="line-number">01</span>
+                <code><b>OTEL_EXPORTER_OTLP_ENDPOINT</b>=<span id="general-endpoint">https://collector.example:4318/otel</span></code>
+                <span class="env-note">base URL</span>
+              </div>
+              <div id="trace-override-line" class="active-line">
+                <span class="line-number">02</span>
+                <code><b>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</b>=<span id="trace-override">https://collector.example:4318/otel</span></code>
+                <span class="env-note warn">takes precedence</span>
+              </div>
+              <div>
+                <span class="line-number">03</span>
+                <code><b>OTEL_EXPORTER_OTLP_PROTOCOL</b>=http/protobuf</code>
+                <span class="env-note">path-aware</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="route-section" aria-labelledby="route-title">
+          <div class="section-head inverse">
+            <div class="section-marker">02</div>
+            <div>
+              <p class="eyebrow">follow the resolver</p>
+              <h2 id="route-title">The variable chooses the path policy.</h2>
+            </div>
+            <p class="section-note">
+              General endpoints are bases. Signal-specific endpoints are destinations.
+              The names look parallel; the URL construction is intentionally not.
+            </p>
+          </div>
+
+          <div id="route-board" class="route-board">
+            <article class="route-card traces-card failed">
+              <div class="route-head">
+                <span class="signal-icon">T</span>
+                <div>
+                  <p>traces</p>
+                  <strong id="trace-route-code">404</strong>
+                </div>
+              </div>
+              <div class="route-step">
+                <span>source</span>
+                <code id="trace-source">…TRACES_ENDPOINT</code>
+              </div>
+              <div class="route-step">
+                <span>policy</span>
+                <code id="trace-policy">use as-is</code>
+              </div>
+              <div class="route-step route-url">
+                <span>POST</span>
+                <code id="trace-effective-path">/otel</code>
+              </div>
+              <div class="door">
+                <span class="door-sign" id="trace-door-sign">route not found</span>
+                <div class="door-frame">
+                  <i></i>
+                </div>
+              </div>
+            </article>
+
+            <article class="route-card metrics-card">
+              <div class="route-head">
+                <span class="signal-icon">M</span>
+                <div>
+                  <p>metrics</p>
+                  <strong>200</strong>
+                </div>
+              </div>
+              <div class="route-step">
+                <span>source</span>
+                <code>…OTLP_ENDPOINT</code>
+              </div>
+              <div class="route-step">
+                <span>policy</span>
+                <code>append signal path</code>
+              </div>
+              <div class="route-step route-url">
+                <span>POST</span>
+                <code id="metrics-effective-path">/otel/v1/metrics</code>
+              </div>
+              <div class="door open">
+                <span class="door-sign">accepted</span>
+                <div class="door-frame">
+                  <i></i>
+                </div>
+              </div>
+            </article>
+
+            <article class="route-card logs-card">
+              <div class="route-head">
+                <span class="signal-icon">L</span>
+                <div>
+                  <p>logs</p>
+                  <strong>200</strong>
+                </div>
+              </div>
+              <div class="route-step">
+                <span>source</span>
+                <code>…OTLP_ENDPOINT</code>
+              </div>
+              <div class="route-step">
+                <span>policy</span>
+                <code>append signal path</code>
+              </div>
+              <div class="route-step route-url">
+                <span>POST</span>
+                <code id="logs-effective-path">/otel/v1/logs</code>
+              </div>
+              <div class="door open">
+                <span class="door-sign">accepted</span>
+                <div class="door-frame">
+                  <i></i>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <div class="path-diff">
+            <div>
+              <span>actual trace destination</span>
+              <code id="actual-trace-endpoint">https://collector.example:4318/otel</code>
+            </div>
+            <div class="missing-suffix">
+              <span>missing suffix</span>
+              <code id="missing-suffix">/v1/traces</code>
+            </div>
+            <div>
+              <span>collector route</span>
+              <code id="expected-trace-endpoint">https://collector.example:4318/otel/v1/traces</code>
+            </div>
+          </div>
+        </section>
+
+        <section class="impact-section" aria-labelledby="impact-title">
+          <div class="section-head">
+            <div class="section-marker">03</div>
+            <div>
+              <p class="eyebrow">measure the blast radius</p>
+              <h2 id="impact-title">Two green signals can camouflage one empty one.</h2>
+            </div>
+            <p class="section-note">
+              A partial rollout makes the trace graph look merely sparse. Metrics and logs
+              provide the evidence needed to distinguish sampling from exporter routing.
+            </p>
+          </div>
+
+          <div class="impact-grid">
+            <article class="coverage-card">
+              <div class="coverage-dial">
+                <svg viewBox="0 0 160 160" role="img" aria-label="Trace coverage">
+                  <circle cx="80" cy="80" r="62" class="dial-bg"></circle>
+                  <circle id="dial-progress" cx="80" cy="80" r="62" class="dial-progress"></circle>
+                </svg>
+                <div>
+                  <strong id="dial-coverage">60%</strong>
+                  <span>trace coverage</span>
+                </div>
+              </div>
+              <p>
+                Stable instances still export. Override-enabled instances lose every span
+                until their destination includes the complete signal path.
+              </p>
+            </article>
+
+            <div class="impact-ledger">
+              <div class="ledger-row">
+                <span>trace records generated</span>
+                <strong id="total-spans">96,000</strong>
+                <small>application view</small>
+              </div>
+              <div class="ledger-row alert">
+                <span>trace records rejected</span>
+                <strong id="rejected-spans">38,400</strong>
+                <small>exporter view</small>
+              </div>
+              <div class="ledger-row">
+                <span>metric points accepted</span>
+                <strong id="metrics-accepted">1,200</strong>
+                <small>collector view</small>
+              </div>
+              <div class="ledger-row">
+                <span>log records accepted</span>
+                <strong id="logs-accepted">24,000</strong>
+                <small>collector view</small>
+              </div>
+            </div>
+
+            <aside class="diagnosis-card">
+              <p class="eyebrow">telemetry.sh diagnosis</p>
+              <h3>Sampling did not change.</h3>
+              <ul>
+                <li><span>01</span> Trace coverage falls with override rollout.</li>
+                <li><span>02</span> Trace export logs show HTTP 404.</li>
+                <li><span>03</span> Metrics and logs keep HTTP 200.</li>
+                <li><span>04</span> Actual and expected paths differ by one suffix.</li>
+              </ul>
+            </aside>
+          </div>
+        </section>
+
+        <section class="query-section" aria-labelledby="query-title">
+          <div class="section-head inverse">
+            <div class="section-marker">04</div>
+            <div>
+              <p class="eyebrow">correlate before guessing</p>
+              <h2 id="query-title">Ask which signal failed at which URL.</h2>
+            </div>
+          </div>
+
+          <div class="query-console">
+            <div class="query-code">
+              <span class="query-label">telemetry.sh / query</span>
+              <pre><code>FROM otel_exporter
+SELECT
+  signal,
+  endpoint_source,
+  url_path,
+  latest(http_status),
+  sum(rejected_records)
+GROUP BY signal, endpoint_source, url_path</code></pre>
+            </div>
+            <div class="query-table">
+              <div class="query-row query-header">
+                <span>signal</span><span>source</span><span>path</span><span>status</span>
+              </div>
+              <div id="trace-query-row" class="query-row bad">
+                <strong>traces</strong><span>specific</span><code id="query-trace-path">/otel</code><b>404</b>
+              </div>
+              <div class="query-row">
+                <strong>metrics</strong><span>general</span><code id="query-metrics-path">/otel/v1/metrics</code><b>200</b>
+              </div>
+              <div class="query-row">
+                <strong>logs</strong><span>general</span><code id="query-logs-path">/otel/v1/logs</code><b>200</b>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="payload-section" aria-labelledby="payload-title">
+          <div class="section-head">
+            <div class="section-marker">05</div>
+            <div>
+              <p class="eyebrow">inspect the evidence</p>
+              <h2 id="payload-title">Correlated signals, resolved configuration included.</h2>
+            </div>
+            <p class="section-note">
+              The lab emits an exporter attempt span, per-signal health metrics, response
+              logs, and the effective configuration that produced each URL.
+            </p>
+          </div>
+
+          <div class="payload-window">
+            <div class="payload-toolbar">
+              <div class="payload-tabs" role="tablist" aria-label="Telemetry payload">
+                <button class="payload-tab active" type="button" role="tab" data-tab="traces" aria-selected="true">traces</button>
+                <button class="payload-tab" type="button" role="tab" data-tab="metrics" aria-selected="false">metrics</button>
+                <button class="payload-tab" type="button" role="tab" data-tab="logs" aria-selected="false">logs</button>
+                <button class="payload-tab" type="button" role="tab" data-tab="correlation" aria-selected="false">config</button>
+              </div>
+              <span class="runtime"><i></i> Pkl 0.32.1</span>
+            </div>
+            <pre id="payload-json" tabindex="0"><code>Resolving endpoint configuration…</code></pre>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <p>Built for <a href="https://telemetry.sh">telemetry.sh</a> · observability with the configuration attached.</p>
+        <span>MIT · Pkl model · OTLP/HTTP</span>
+      </footer>
+    </div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

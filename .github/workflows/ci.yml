@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install Pkl
+        run: |
+          curl --fail --location --silent --show-error \
+            https://github.com/apple/pkl/releases/download/0.32.1/pkl-linux-amd64 \
+            --output /usr/local/bin/pkl
+          chmod +x /usr/local/bin/pkl
+          pkl --version
+      - name: Run model, service, and static tests
+        run: make check
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t otlp-endpoint-path-lab .
+      - name: Smoke test live service
+        run: |
+          docker run -d --rm --name endpoint-path-lab -p 3000:3000 otlp-endpoint-path-lab
+          trap 'docker stop endpoint-path-lab' EXIT
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:3000/healthz >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3000/healthz | grep '"status":"ok"'
+          curl --fail --silent 'http://127.0.0.1:3000/api/simulate?traceOverrideEnabled=true&overrideIncludesPath=false' \
+            | python -c 'import json,sys; data=json.load(sys.stdin); assert data["signals"]["traces"]["statusCode"] == 404; assert data["summary"]["rejectedSpans"] == 38400'
+          curl --fail --silent 'http://127.0.0.1:3000/api/simulate?traceOverrideEnabled=true&overrideIncludesPath=true' \
+            | python -c 'import json,sys; data=json.load(sys.stdin); assert data["signals"]["traces"]["statusCode"] == 200; assert data["summary"]["traceCoverageBps"] == 10000'

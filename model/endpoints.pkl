@@ -1,0 +1,138 @@
+module endpoints
+
+// Executable model for the OTLP Endpoint Path Lab.
+//
+// OTLP/HTTP treats the general endpoint as a base URL and appends a relative
+// signal path. A signal-specific endpoint takes precedence and is used as-is.
+
+local inputRequestCount = read("prop:requestCount").toInt()
+local inputSpansPerRequest = read("prop:spansPerRequest").toInt()
+local inputRolloutPercent = read("prop:rolloutPercent").toInt()
+local inputBatchSize = read("prop:batchSize").toInt()
+local inputTraceOverrideEnabled = read("prop:traceOverrideEnabled") == "true"
+local inputOverrideIncludesPath = read("prop:overrideIncludesPath") == "true"
+local inputPrefixEnabled = read("prop:prefixEnabled") == "true"
+
+local collectorOrigin = "https://collector.example:4318"
+local collectorPrefix = if (inputPrefixEnabled) "/otel" else ""
+local generalEndpoint = collectorOrigin + collectorPrefix
+
+local function withSignalPath(endpoint: String, signal: String): String =
+  endpoint + "/v1/" + signal
+
+local traceOverrideEndpoint =
+  if (inputOverrideIncludesPath)
+    withSignalPath(generalEndpoint, "traces")
+  else
+    generalEndpoint
+
+local traceEndpoint =
+  if (inputTraceOverrideEnabled)
+    traceOverrideEndpoint
+  else
+    withSignalPath(generalEndpoint, "traces")
+
+local expectedTraceEndpoint = withSignalPath(generalEndpoint, "traces")
+local metricsEndpoint = withSignalPath(generalEndpoint, "metrics")
+local logsEndpoint = withSignalPath(generalEndpoint, "logs")
+local tracePathValid = traceEndpoint == expectedTraceEndpoint
+
+local computedTotalSpans = inputRequestCount * inputSpansPerRequest
+local computedAffectedRequests =
+  if (tracePathValid)
+    0
+  else
+    inputRequestCount * inputRolloutPercent ~/ 100
+local computedRejectedSpans = computedAffectedRequests * inputSpansPerRequest
+local computedAcceptedSpans = computedTotalSpans - computedRejectedSpans
+local computedRejectedBatches =
+  if (computedRejectedSpans == 0)
+    0
+  else
+    (computedRejectedSpans + inputBatchSize - 1) ~/ inputBatchSize
+local computedTraceCoverageBps =
+  if (computedTotalSpans == 0)
+    10000
+  else
+    computedAcceptedSpans * 10000 ~/ computedTotalSpans
+local computedMetricsPoints = inputRequestCount ~/ 10
+local computedLogRecords = inputRequestCount * 2
+
+inputs {
+  requestCount = inputRequestCount
+  spansPerRequest = inputSpansPerRequest
+  rolloutPercent = inputRolloutPercent
+  batchSize = inputBatchSize
+  traceOverrideEnabled = inputTraceOverrideEnabled
+  overrideIncludesPath = inputOverrideIncludesPath
+  prefixEnabled = inputPrefixEnabled
+}
+
+configuration {
+  OTEL_EXPORTER_OTLP_ENDPOINT = generalEndpoint
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT =
+    if (inputTraceOverrideEnabled) traceOverrideEndpoint else null
+  precedence =
+    if (inputTraceOverrideEnabled) "signal-specific" else "general"
+  protocol = "http/protobuf"
+}
+
+signals {
+  traces {
+    source =
+      if (inputTraceOverrideEnabled)
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+      else
+        "OTEL_EXPORTER_OTLP_ENDPOINT"
+    endpoint = traceEndpoint
+    expectedEndpoint = expectedTraceEndpoint
+    pathPolicy =
+      if (inputTraceOverrideEnabled) "used-as-is" else "append-v1-traces"
+    statusCode = if (tracePathValid) 200 else 404
+    sentRecords = computedTotalSpans
+    acceptedRecords = computedAcceptedSpans
+    rejectedRecords = computedRejectedSpans
+    pathValid = tracePathValid
+  }
+  metrics {
+    source = "OTEL_EXPORTER_OTLP_ENDPOINT"
+    endpoint = metricsEndpoint
+    expectedEndpoint = metricsEndpoint
+    pathPolicy = "append-v1-metrics"
+    statusCode = 200
+    sentRecords = computedMetricsPoints
+    acceptedRecords = computedMetricsPoints
+    rejectedRecords = 0
+    pathValid = true
+  }
+  logs {
+    source = "OTEL_EXPORTER_OTLP_ENDPOINT"
+    endpoint = logsEndpoint
+    expectedEndpoint = logsEndpoint
+    pathPolicy = "append-v1-logs"
+    statusCode = 200
+    sentRecords = computedLogRecords
+    acceptedRecords = computedLogRecords
+    rejectedRecords = 0
+    pathValid = true
+  }
+}
+
+summary {
+  totalSpans = computedTotalSpans
+  acceptedSpans = computedAcceptedSpans
+  rejectedSpans = computedRejectedSpans
+  affectedRequests = computedAffectedRequests
+  rejectedBatches = computedRejectedBatches
+  traceCoverageBps = computedTraceCoverageBps
+  healthySignals =
+    (if (tracePathValid) 1 else 0) + 2
+  failedSignals =
+    if (tracePathValid) 0 else 1
+}
+
+invariant {
+  generalEndpointAppendsSignalPath = true
+  signalSpecificEndpointUsedAsIs = true
+  metricsAndLogsStayHealthy = true
+}
